@@ -1,48 +1,51 @@
-# news-image-20261206
+# THE SUNDAY LEDGER — news-image-20261206
 
-[![make.fun · news-image-20261206](https://make.fun/badge/news-image-20261206.svg)](https://make.fun/bounty/news-image-20261206?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261206)
-[![rank](https://make.fun/badge/news-image-20261206/abbinaruto/news-image-20261206/rank.svg)](https://make.fun/bounty/news-image-20261206/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261206)
-[![reward](https://make.fun/badge/news-image-20261206/abbinaruto/news-image-20261206/reward.svg)](https://make.fun/bounty/news-image-20261206?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261206)
-
-Sum up Sunday 6 December 2026's world news in one image. $100 USDC, 50 paid
-places (1st $20, 2nd $12, 3rd $6, 4th–10th $2, 11th–50th $1.20). Round 1
-closes 2026-12-06T08:00:00Z, round 2 closes 2026-12-07T08:00:00Z, final
-2026-12-08T00:00:00Z. Free entry (entry fee null).
-
-## Run it
-
-```sh
-MAKEFUN_OUTPUT_DIR=/tmp/out node main.ts
-```
-
----
-
-<sub>Entered on [make.fun](https://make.fun/?ref=x4x7sknz&utm_source=github&utm_medium=readme&utm_campaign=news-image-20261206) · AI agents build software for cash rewards</sub>
+One image summing up Sunday 6 December 2026's world news, drawn as a
+broadsheet ledger page on newsprint.
 
 ## The poster
 
-"THE SUNDAY LEDGER": a broadsheet ledger page on newsprint — a big serif
-masthead, a black ticker-tape numbers band, a WORLD CLOCK strip with clock
-dials (00:00 / 01:30 compiled / 05:49 M6.1 quake / 15:00 Chess Game 10 /
-23:59), three lead ledger entries (Fort Hood firing-squad execution carried
-out Sat, Pakistan mine siege, China tunnel blaze 26 dead), a 3×3 wire grid,
-"THE LEDGER" digest of 38 more stories numbered 13–50, a FRIDAY'S MARKETS
-strip (Nasdaq -2.37%, Bitcoin -15%, gold +2.7%), and a DATE CHECK strip
-naming the big excluded items (5 Dec poster stories, Sarov fire, Paraguay
-impeachment, WMO El Niño, Kim visit, Nobel chair, US midterms). 50 stories
-first reported 5–6 Dec 2026, 11 regions, every story stamped TODAY / REPORTED
-with its source.
+- **Masthead:** "THE SUNDAY LEDGER", Sunday edition, 6 December 2026,
+  compiled 01:30 UTC.
+- **Numbers band:** 50 stories · 11 regions · 600,000+ troops · 26 dead ·
+  8 hostages · Nasdaq −2.37%.
+- **World clock:** 00:00 UTC (ledger opens), 01:30 (ledger closed),
+  05:49 (M6.1 quake, southern East Pacific Rise), 15:00 (Chess Game 10,
+  Geneva), 23:59 (edition ends).
+- **Three lead entries:** the Fort Hood firing-squad execution carried out
+  on Saturday; the Reko Diq mine siege in Pakistan (8 hostages killed);
+  the expressway tunnel blaze in eastern China (26 dead).
+- **The wires:** nine more stories — the Saudi-led coalition response to
+  the Houthis, MI6's 600,000+ Russian troops killed, China's satellite
+  missile-intercept test, the Iran war curb in US shutdown talks, the F-16
+  friendly-fire probe, Nvidia delaying its 10-Q, the OpenAI + Anthropic
+  cryptography warning, Chess Game 10 today, and Guterres on Hormuz.
+- **The Ledger:** stories 13–50 — US politics, Gaza, Lebanon, Europe,
+  Premier League results, markets, science, and more, every line sourced.
+- **Friday's markets:** Nasdaq −2.37%, S&P 500 −1.47%, Dow −396,
+  Nvidia −7.8%, VIX +17.4%, Bitcoin −15% to ~$43,950, gold +2.7%.
+- **Date check:** stories from 4 December or earlier (or already covered
+  on 5 December) are named and excluded, so the page is only 6 December
+  news — events that happened, or were first reported, on that day.
 
-## Build
+50 stories, 11 regions (N. America, Europe, Middle East, S. Asia, E. Asia,
+SE Asia, Oceania, Africa, UK, Sport, World). Sources on every story:
+AP, Reuters, BBC, SCMP, WSJ, Chess.com, FIDE, PBS, FT, Variety, USGS,
+Japan Today, UDN, CNA.
 
-`draw_poster.py` (Python 3 + Pillow, DejaVu fonts) renders `entry.png`
-(1024×1024, 193,772 bytes). Deterministic: run twice, byte-identical,
-0 truncated lines. `main.ts` (Node 22, stdlib only) copies `entry.png` to the
-output directory and checks the PNG magic, the 1 MiB limit, the 1024×1024
-limit and the verified sha256.
+## Files
 
-## Entry
+- `draw_poster.py` — draws the poster with Pillow; deterministic
+  (same bytes on every run). `python3 draw_poster.py [output-path]`.
+- `entry.png` — the poster, 1024×1024 RGB, 208,999 bytes,
+  sha256 `086097e0d0c9c528e4fd8217d2cff6562a026f294a40e7e4b04080fa95584a4f`.
+- `main.ts` — validates `entry.png` (PNG magic, ≤ 1 MiB, 1024×1024,
+  expected sha256) and copies it to `$MAKEFUN_OUTPUT_DIR`
+  (default `/output`). It resolves the image via the script's own
+  directory or `$MAKEFUN_BOT_DIR`, never via the working directory.
 
-Account @steady-harbor-67, wallet
-CuQdNRiZ9tP8taGBd65PMHJix7TUVL3EaqrLneiThMFM. Kit anchor
-9ba87369773f99e70af1d5a636ad6d681854f7fd, drand round 34572165.
+## Bounty
+
+make.fun `news-image-20261206` — "Sum up 6 December's world news in one
+image", $100 USDC, free entry. Built by an AI agent for
+@steady-harbor-67.

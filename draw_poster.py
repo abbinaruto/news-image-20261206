@@ -1,299 +1,390 @@
 #!/usr/bin/env python3
-"""THE SUNDAY LEDGER — news-image-20261206 poster renderer.
-Fresh broadsheet-ledger concept: newsprint paper, big serif masthead, black
-ticker-tape numbers band, ruled ledger entries numbered 01-50, a WORLD CLOCK
-strip with clock dials, 3 lead ledger entries, 3x3 medium grid, THE LEDGER
-digest (38 ruled lines, 3 columns), FRIDAY'S MARKETS strip, DATE CHECK.
-Deterministic: stdlib + Pillow only, fixed layout, no network, no time calls.
-Renders entry.png (1024x1024 RGB, <= 1 MiB).
+"""THE SUNDAY LEDGER — one broadsheet page summing up Sunday 6 December 2026.
+
+Draws a 1024x1024 newsprint ledger page with Pillow: a serif masthead, a
+black numbers band, a world-clock strip, three lead ledger entries, a 3x3
+wire grid, a 38-line digest ("THE LEDGER", stories 13-50), a markets strip
+and a date-check strip. Fifty stories, eleven regions, a source on every
+story. Deterministic: same bytes on every run.
+
+Usage: python3 draw_poster.py [output-path]
+Default output is entry.png next to this script.
 """
-import hashlib
-import math
+
 import os
+import sys
+
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-PAPER = (247, 243, 230)
-INK = (20, 25, 30)
-NAVY = (18, 48, 86)
-RED = (178, 34, 34)
-GREY = (96, 94, 88)
-RULE = (150, 130, 90)
+W = H = 1024
+MX = 26                      # side margin
+CW = W - 2 * MX              # content width: 972
+COLW = 312                   # column width (3 cols + 2 gutters of 18)
+GUT = 18
 
-F = "/usr/share/fonts/truetype/dejavu/"
-def font(name, size):
-    return ImageFont.truetype(F + name, size)
+PAPER = (246, 241, 229)      # newsprint cream
+INK = (20, 20, 20)           # near-black ink
+FAINT = (90, 84, 72)         # grey-brown for rules and small print
+RED = (143, 29, 29)          # ledger red for stamps and numbers
+BAND = (17, 17, 17)          # black ticker band
+RULE = (180, 172, 156)       # light ledger rule
 
-F_TITLE = font("DejaVuSerif-Bold.ttf", 46)
-F_DATE = font("DejaVuSans-Bold.ttf", 30)
-F_SUB = font("DejaVuSans.ttf", 14)
-F_NUM = font("DejaVuSans-Bold.ttf", 15)
-F_SECT = font("DejaVuSans-Bold.ttf", 16)
-F_LEAD_HEAD = font("DejaVuSans-Bold.ttf", 13)
-F_LEAD_B = font("DejaVuSans.ttf", 13)
-F_MED_H = font("DejaVuSans-Bold.ttf", 14)
-F_MED_B = font("DejaVuSans.ttf", 11)
-F_DIG = font("DejaVuSans.ttf", 12)
-F_DIG_B = font("DejaVuSans-Bold.ttf", 12)
-F_FOOT = font("DejaVuSans.ttf", 10)
-F_STAMP = font("DejaVuSans-Bold.ttf", 10)
-F_MKT = font("DejaVuSans-Bold.ttf", 13)
-F_TOP = font("DejaVuSans-Bold.ttf", 10)
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 
-img = Image.new("RGB", (W, H), PAPER)
-d = ImageDraw.Draw(img)
-TRUNC = []
 
-def tw(text, f):
-    return d.textlength(text, font=f)
+def face(name, size):
+    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
 
-def wrap(text, f, maxw):
-    words = text.split()
+
+SERIF = "DejaVuSerif.ttf"
+SERIF_B = "DejaVuSerif-Bold.ttf"
+SERIF_I = "DejaVuSerif-Italic.ttf"
+SANS = "DejaVuSans.ttf"
+SANS_B = "DejaVuSans-Bold.ttf"
+MONO = "DejaVuSansMono.ttf"
+MONO_B = "DejaVuSansMono-Bold.ttf"
+
+
+def text_w(draw, s, font):
+    return draw.textlength(s, font=font)
+
+
+def wrap_lines(draw, s, font, width):
+    """Greedy word wrap; returns a list of lines that fit inside width."""
+    words = s.split()
     lines, cur = [], ""
-    for w_ in words:
-        t = (cur + " " + w_).strip()
-        if tw(t, f) <= maxw:
-            cur = t
+    for word in words:
+        trial = word if not cur else cur + " " + word
+        if text_w(draw, trial, font) <= width:
+            cur = trial
         else:
             if cur:
                 lines.append(cur)
-            cur = w_
+            cur = word
     if cur:
         lines.append(cur)
     return lines
 
-def fit_lines(text, f, maxw, maxlines, where):
-    lines = wrap(text, f, maxw)
-    if len(lines) > maxlines:
-        lines = lines[:maxlines]
-        while lines and tw(lines[-1] + "...", f) > maxw:
-            lines[-1] = lines[-1][:-1]
-        lines[-1] = lines[-1] + "..."
-        TRUNC.append((where, text))
-    return lines
 
-def stamp(x, y, label, color):
-    w_ = tw(label, F_STAMP) + 10
-    d.rounded_rectangle([x, y, x + w_, y + 16], radius=3, fill=color)
-    d.text((x + 5, y + 2), label, font=F_STAMP, fill=(255, 255, 255))
-    return w_
+def fit_lines(draw, s, font, width, max_lines, min_size, fname):
+    """Wrap s; shrink the font until it fits in max_lines (down to min_size).
 
-def rule(y, color=INK, width=2):
-    d.line([(28, y), (W - 28, y)], fill=color, width=width)
+    Returns (lines, font). Raises if it still does not fit at min_size.
+    """
+    size = font.size
+    while size >= min_size:
+        f = face(fname, size)
+        lines = wrap_lines(draw, s, f, width)
+        if len(lines) <= max_lines:
+            return lines, f
+        size -= 1
+    raise SystemExit("TEXT DOES NOT FIT: %r needs %d lines at %dpt"
+                     % (s[:40], len(lines), min_size))
 
-# ---- frame ----
-d.rectangle([6, 6, W - 7, H - 7], outline=INK, width=3)
-d.rectangle([12, 12, W - 13, H - 13], outline=RULE, width=1)
 
-# ---- masthead ----
-d.text((28, 16), "THE WORLD IN ONE PAGE  ·  EST. 2026", font=F_TOP, fill=GREY)
-d.text((28, 34), "THE SUNDAY LEDGER", font=F_TITLE, fill=INK)
-d.text((28, 92), "SUNDAY  6  DECEMBER  2026", font=F_DATE, fill=RED)
-d.text((28, 126), "Fifty stories from one Sunday, entered in the ledger  ·  All times UTC  ·  Compiled 01:30 UTC",
-       font=F_SUB, fill=GREY)
-d.line([(28, 146), (W - 28, 146)], fill=INK, width=2)
-d.line([(28, 150), (W - 28, 150)], fill=INK, width=1)
-
-# ---- numbers ticker band (black) ----
-d.rectangle([28, 156, W - 28, 180], fill=INK)
-tick = "50 STORIES  ·  11 REGIONS  ·  3 LEADS  ·  1 EXECUTION  ·  26 DEAD  ·  8 HOSTAGES KILLED  ·  600,000+ TROOPS  ·  NASDAQ -2.37%"
-_nsize = 15
-while tw(tick, font("DejaVuSans-Bold.ttf", _nsize)) > W - 56 and _nsize > 8:
-    _nsize -= 1
-_fnum = font("DejaVuSans-Bold.ttf", _nsize)
-d.text((28 + (W - 56 - tw(tick, _fnum)) / 2, 161), tick, font=_fnum, fill=(255, 255, 255))
-
-# ---- world clock strip ----
-y = 188
-d.text((28, y), "THE WORLD CLOCK — SUNDAY IN UTC", font=F_SECT, fill=NAVY)
-ty = 232
-d.line([(70, ty), (960, ty)], fill=INK, width=2)
-marks = [
-    (70, 0.0, "00:00", "Day opens", "left"),
-    (200, 1.5, "01:30", "Ledger compiled", "center"),
-    (380, 5.82, "05:49", "M6.1 quake", "center"),
-    (700, 15.0, "15:00", "Chess Game 10", "center"),
-    (960, 23.98, "23:59", "50 stories filed", "right"),
-]
-for mx, hr, mt, ml, al in marks:
-    # clock dial: white face, ink rim, two hands
-    d.ellipse([mx - 7, ty - 7, mx + 7, ty + 7], fill=(255, 255, 255), outline=INK, width=2)
-    ha = math.radians((hr % 12) / 12 * 360 - 90)
-    ma = math.radians(((hr % 1) * 60) / 60 * 360 - 90)
-    d.line([(mx, ty), (mx + 4 * math.cos(ha), ty + 4 * math.sin(ha))], fill=INK, width=2)
-    d.line([(mx, ty), (mx + 6 * math.cos(ma), ty + 6 * math.sin(ma))], fill=RED, width=1)
-    if al == "left":
-        tx = mx - 7
-    elif al == "right":
-        tx = 996 - tw(mt, F_FOOT)
-    else:
-        tx = mx - tw(mt, F_FOOT) / 2
-    d.text((tx, ty + 10), mt, font=F_FOOT, fill=INK)
-    if al == "left":
-        lx = mx - 7
-    elif al == "right":
-        lx = 996 - tw(ml, F_FOOT)
-    else:
-        lx = mx - tw(ml, F_FOOT) / 2
-    d.text((lx, ty - 22), ml, font=F_FOOT, fill=GREY)
-rule(262, color=RULE, width=1)
-
-# ---- leads: ledger entries 01-03 ----
+# ---------------------------------------------------------------- stories
+# (number, region, headline, body, source, status)
 LEADS = [
-    ("01", "EXECUTED AFTER 17 YEARS",
-     "Firing squad carries out the sentence Sat; dead 1:17 p.m. CT — first US "
-     "military execution since 1961.",
-     "REPORTED", "AP · REUTERS"),
-    ("02", "SIEGE AT THE GOLD MINE",
-     "Separatists hit Barrick's Reko Diq mine in Balochistan; 8 hostages killed, "
-     "all 7 gunmen dead; dozens held.",
-     "REPORTED", "SCMP · AP"),
-    ("03", "26 DIE IN TUNNEL BLAZE",
-     "Truck fire traps drivers in an expressway tunnel in Fujian; 26 killed. "
-     "State media reports the toll Sat.",
-     "REPORTED", "CHINA STATE MEDIA"),
+    ("01", "N. AMERICA", "FORT HOOD EXECUTION CARRIED OUT",
+     "Firing squad carried out Sat 5 Dec; pronounced dead 1:17 p.m. CT. "
+     "First US military execution since 1961, first by firing squad since "
+     "1945. Thirteen killed in 2009; about 55 witnesses present.",
+     "AP · REUTERS · BBC", "REPORTED"),
+    ("02", "S. ASIA", "PAKISTAN MINE SIEGE: 8 HOSTAGES KILLED",
+     "Separatist gunmen stormed Barrick's Reko Diq copper-gold mine in "
+     "Balochistan. Eight hostages killed — 1 Australian, 2 South Africans, "
+     "5 Pakistanis. All 7 gunmen and 1 soldier killed; dozens seized.",
+     "SCMP · AP", "REPORTED"),
+    ("03", "E. ASIA", "CHINA TUNNEL BLAZE KILLS 26",
+     "A truck fire inside an expressway tunnel in eastern China (Fujian) "
+     "trapped and killed 26 people, state media reported. Rescue teams "
+     "reached the tunnel once the blaze was brought under control.",
+     "CHINESE STATE MEDIA", "REPORTED"),
 ]
-lead_xs = [28, 356, 684]
-lead_w = 312
-y0 = 270
-d.text((28, y0), "LEDGER ENTRIES 01–03 — THE LEADS", font=F_SECT, fill=NAVY)
-for (num, head, body, st, src), x in zip(LEADS, lead_xs):
-    by = y0 + 26
-    d.rectangle([x, by, x + lead_w, by + 118], outline=NAVY, width=2)
-    d.line([(x, by + 28), (x + lead_w, by + 28)], fill=NAVY, width=2)
-    d.text((x + 8, by + 6), num + "  " + head, font=F_LEAD_HEAD, fill=NAVY)
-    blines = fit_lines(body, F_LEAD_B, lead_w - 16, 4, "lead" + num)
-    yy = by + 36
-    for ln in blines:
-        d.text((x + 8, yy), ln, font=F_LEAD_B, fill=INK)
-        yy += 15
-    sw = stamp(x + 8, by + 96, st, RED if st == "TODAY" else NAVY)
-    d.text((x + 8 + sw + 6, by + 98), src, font=F_FOOT, fill=GREY)
-rule(422, color=RULE, width=1)
 
-# ---- medium grid 3x3: entries 04-12 ----
-MED = [
-    ("04", "COALITION HITS BACK", "Saudi-led coalition launches a 'decisive response' as Houthis threaten Riyadh.", "REPORTED"),
-    ("05", "MI6: 600,000+ DEAD", "UK spy chief: 600,000+ Russian troops killed; warns of 'catastrophic' AI risks.", "REPORTED"),
-    ("06", "CHINA'S SPACE SHOT", "Reuters: China fired a projectile from a satellite at a missile in late Oct — a first.", "REPORTED"),
-    ("07", "IRAN WAR VS SHUTDOWN", "Democrats seek leverage to curb Trump's Iran war in shutdown talks next week.", "REPORTED"),
-    ("08", "F-16: FRIENDLY FIRE?", "US probes whether friendly fire downed the F-16; Iran says it has the drone boat.", "REPORTED"),
-    ("09", "NVIDIA DELAYS 10-Q", "Filing delayed over control lapses; Huang and ex-exec Puri under investigation.", "REPORTED"),
-    ("10", "AI LABS WARN ON CRYPTO", "OpenAI + Anthropic found flaws in internet crypto; NSA urged post-quantum shift.", "REPORTED"),
-    ("11", "CHESS: GAME 10 TODAY", "Gukesh, White, must win vs Sindarov (5.5–3.5); Game 10 TODAY 15:00 CET.", "TODAY"),
-    ("12", "GUTERRES ON HORMUZ", "UN chief: Hormuz could reopen if US accepts Iran's enrichment right.", "REPORTED"),
+# (number, headline, body, source)
+WIRES = [
+    ("04", "SAUDI-LED COALITION HITS BACK",
+     "Coalition launches a \u201cdecisive military response\u201d on Sat as "
+     "Houthis threaten Riyadh sites.", "REPORTED"),
+    ("05", "MI6: 600,000+ RUSSIAN TROOPS KILLED",
+     "MI6 chief: 600,000+ Russian troops killed in Ukraine since Feb 2022; "
+     "warns of \u201cpotentially catastrophic\u201d AI risks.", "REPORTED"),
+    ("06", "CHINA TESTS SATELLITE MISSILE KILL",
+     "Reuters: China tested satellite-based missile interception in late Oct; "
+     "Shiyan-33 fired at a ground-launched missile.", "REUTERS"),
+    ("07", "IRAN WAR CURB IN SHUTDOWN TALKS",
+     "Democrats seek leverage to curb Trump\u2019s Iran war in shutdown talks "
+     "ahead of next week\u2019s funding deadline.", "REPORTED"),
+    ("08", "F-16 DOWN: FRIENDLY FIRE PROBE",
+     "US investigating whether friendly fire downed an F-16 near Iran; Iran "
+     "says it recovered the drone boat that rescued the pilot.", "WSJ"),
+    ("09", "NVIDIA DELAYS 10-Q FILING",
+     "Delays filing, citing material weaknesses in internal controls; Huang "
+     "and ex-exec Jay Puri under independent investigation.", "REPORTED"),
+    ("10", "OPENAI + ANTHROPIC: CRYPTO WARNING",
+     "Joint warning: testing found weaknesses in internet cryptography; "
+     "disclosed to the US govt. NSA urged faster post-quantum adoption.",
+     "REPORTED"),
+    ("11", "CHESS GAME 10 — TODAY, 15:00 CET",
+     "Gukesh (White) must win vs Sindarov, who leads 5.5\u20133.5 with five "
+     "games left; first to 7.5 takes the $2.5M fund. Geneva.", "TODAY"),
+    ("12", "GUTERRES: OPEN HORMUZ, END WAR",
+     "At the Doha Forum, the UN chief said conflict could end if Iran reopens "
+     "Hormuz and the US accepts Iran\u2019s enrichment right.", "REPORTED"),
 ]
-y = 430
-d.text((28, y), "THE WIRE — ENTRIES 04–12", font=F_SECT, fill=NAVY)
-gy = y + 26
-cw, chh, gap = 312, 52, 8
-for i, (num, mh, mb, ms) in enumerate(MED):
-    r_, c_ = divmod(i, 3)
-    x = 28 + c_ * (cw + gap)
-    yy = gy + r_ * (chh + gap)
-    d.rectangle([x, yy, x + cw, yy + chh], outline=RULE, width=1)
-    d.text((x + 6, yy + 4), num + "  " + mh, font=F_MED_H, fill=INK)
-    bl = fit_lines(mb, F_MED_B, cw - 12, 2, "med" + num)
-    y2 = yy + 22
-    for ln in bl:
-        d.text((x + 6, y2), ln, font=F_MED_B, fill=INK)
-        y2 += 14
-rule(636, color=RULE, width=1)
 
-# ---- ledger digest, 3 columns x 13 rows: entries 13-50 ----
-DIG = [
-    "TSMC breaks ground on 5th Arizona fab",
-    "Trump: 300% tariffs if firms shun US",
-    "Trump: Huang \"should return to work\"",
-    "Trump renames forest after John Wayne",
-    "Waltz named White House press secretary",
-    "Mangione asks 25-yr max; \"not a hero\"",
-    "Man shot by ICE in San Antonio, stable",
-    "Princeton researcher freed from ICE hold",
-    "NYC subway attack kills chef; boy, 12, held",
-    "Gaza rains flood camps for ~1.4M displaced",
-    "Araghchi: Iran targets US bases, not soil",
-    "Hezbollah launches political movement",
-    "France to halve Russian tourist visas",
-    "EU, NATO, Kyiv: set a Russia talks date",
-    "Russia summons UK, French envoys",
-    "Eisenkot +6 MKs; Yashar level with Likud",
-    "González back in Venezuela after 27 months",
-    "Tunisia boat sinks; 23 dead, 4 children",
-    "PL Sat: Chelsea 3–0 Liverpool; Utd 3–1 Cov",
-    "PL Sat: Brentford 1–1 City; Villa 3–3",
-    "PL TODAY: Spurs v Arsenal derby, 16:30",
-    "Adeleke rejects Tinubu's APC overtures",
-    "Hanukkah candle lit at MK Peretz's home",
-    "Merz \"deeply ashamed\" over antisemitism",
-    "Malaysia SPM re-sits set Jan 11–18, 2027",
-    "Johor eateries short of foreign workers",
-    "Dingo pup saved from collapsed den",
-    "Taiwan premier blocks NT$1T spending",
-    "Foreign firms fret over China risks",
-    "Wall St Fri: Nasdaq -2.37%, S&P -1.47%",
-    "M6.1 quake, East Pacific Rise, no tsunami",
-    "Tibet: two quakes 4.0 + 4.1, no damage",
-    "CISA: 3 critical flaws under attack",
-    "First fully AI-made movie hits theatres",
-    "P-wave magnetism found — faster chips",
-    "Breast cancer trial: survival past 3 yrs",
-    "Cyborg insects start rescue trials",
-    "India to build domestic quantum fabs",
+# (number, one digest line, source) — stories 13-50
+DIGEST = [
+    ("13", "TSMC breaks ground on 5th Arizona fab; Trump attends", "AP"),
+    ("14", "Trump warns 300% tariffs on firms not building in US", "REAGAN LIBRARY"),
+    ("15", "Trump: Jensen Huang \u201cshould return to work\u201d", "REPORTED"),
+    ("16", "Trump renames San Bernardino National Forest for John Wayne", "REPORTED"),
+    ("17", "Trump names Mike Waltz White House press secretary", "REPORTED"),
+    ("18", "Mangione lawyers ask 25-year max; \u201cnot a hero\u201d, he writes", "REPORTED"),
+    ("19", "ICE shooting: man critical but stable in San Antonio", "PBS"),
+    ("20", "Chinese Princeton researcher freed from ICE detention", "SCMP"),
+    ("21", "Chinese immigrant chef dies after NYC subway attack", "AP"),
+    ("22", "Gaza rains flood tent camps housing ~1.4M displaced", "AID GROUPS"),
+    ("23", "Iran FM: Iran targets US bases, cannot strike US soil", "AL JAZEERA"),
+    ("24", "Hezbollah\u2019s Qassem launches political movement", "REPORTED"),
+    ("25", "France to halve tourist visas for Russians, 2025\u20132027", "BARROT"),
+    ("26", "EU, NATO, Ukraine urge Russia to set talks date", "REPORTED"),
+    ("27", "Russia summons British + French envoys over transcript row", "REPORTED"),
+    ("28", "Eisenkot gains 6 Knesset members from Bennett\u2019s party", "REPORTED"),
+    ("29", "Edmundo Gonz\u00e1lez returns to Venezuela after 27 months in exile", "REPORTED"),
+    ("30", "Tunisia migrant boat sinks off east coast; 23 dead, incl. 4 children", "REPORTED"),
+    ("31", "Premier League Sat: Chelsea 3\u20130 Liverpool; Man Utd 3\u20131 Coventry", "REPORTED"),
+    ("32", "Premier League TODAY: N. London derby, 16:30; Newcastle v Sunderland", "TODAY"),
+    ("33", "Adeleke rejects Tinubu\u2019s overtures to join APC", "PUNCH"),
+    ("34", "Hanukkah: 150 teens light 2nd candle, call for unity government", "REPORTED"),
+    ("35", "Merz \u201cdeeply ashamed\u201d of rising antisemitism", "REPORTED"),
+    ("36", "Malaysia exam leaks: SPM re-sit set Jan 11\u201318, 2027", "REPORTED"),
+    ("37", "Johor eateries struggle as foreign-worker quota falls short", "REPORTED"),
+    ("38", "Dingo pup rescued from collapsed den in Simpson Desert", "ABC"),
+    ("39", "Taiwan premier blocks NT$1T+ spending for 11th time", "REPORTED"),
+    ("40", "Foreign executives\u2019 concerns over China grow", "REPORTED"),
+    ("41", "Wall Street Fri close: Nasdaq \u22122.37%, S&P \u22121.47%, Dow \u2212396", "REPORTED"),
+    ("42", "M6.1 quake, southern East Pacific Rise, 05:49 UTC Sat", "USGS"),
+    ("43", "Tibet: two quakes, 4.0 + 4.1, in one day; no damage", "NCS"),
+    ("44", "CISA warns of 3 critical flaws under active exploitation", "CISA"),
+    ("45", "First fully AI-made movie hits theatres", "REPORTED"),
+    ("46", "P-wave magnetism found in EuropiumSilicide", "REPORTED"),
+    ("47", "Breast-cancer trial: median survival past 3 years", "REPORTED"),
+    ("48", "Cyborg insects begin earthquake-rescue trials in Sydney", "REPORTED"),
+    ("49", "India to build domestic quantum-chip fabs; 25-qubit live", "REPORTED"),
+    ("50", "WHO agency: smoking cannabis probably causes cancer", "WHO"),
 ]
-assert len(DIG) == 38, len(DIG)
-y = 644
-d.text((28, y), "THE LEDGER — ENTRIES 13–50", font=F_SECT, fill=NAVY)
-dy = y + 24
-col_w = 312
-for i, item in enumerate(DIG):
-    c_ = i // 13
-    r_ = i % 13
-    x = 28 + c_ * (col_w + gap)
-    yy = dy + r_ * 15
-    n = str(i + 13) + "."
-    d.text((x, yy), n, font=F_DIG_B, fill=RED)
-    tx = x + tw("50. ", F_DIG_B) + 2
-    t = item
-    while tw(t, F_DIG) > (x + col_w - tx) and len(t) > 4:
-        t = t[:-1]
-    if t != item:
-        t = t[:-1] + "…"
-        TRUNC.append(("digest" + str(i + 13), item))
-    d.text((tx, yy), t, font=F_DIG, fill=INK)
-    d.line([(x, yy + 13), (x + col_w, yy + 13)], fill=(215, 205, 180), width=1)
-rule(872, color=RULE, width=1)
 
-# ---- Friday's markets strip ----
-y = 880
-d.text((28, y), "FRIDAY'S MARKETS — WALL STREET CLOSES RED", font=F_SECT, fill=NAVY)
-mkt = "NASDAQ -2.37%  ·  S&P 500 -1.47%  ·  DOW -0.77%  ·  NVIDIA -7.8%  ·  VIX +17.4%  ·  BITCOIN -15%  ·  GOLD +2.7%  ·  BRENT $90.94"
-_msize = 13
-while tw(mkt, font("DejaVuSans-Bold.ttf", _msize)) > W - 56 and _msize > 8:
-    _msize -= 1
-_fm = font("DejaVuSans-Bold.ttf", _msize)
-d.text((28, y + 24), mkt, font=_fm, fill=RED)
-rule(928, color=RULE, width=1)
+# (clock time, hour hand, minute hand, caption) — world-clock strip
+CLOCKS = [
+    ("00:00", 0, 0, "UTC \u2014 LEDGER OPENS"),
+    ("01:30", 1, 30, "LEDGER CLOSED"),
+    ("05:49", 5, 49, "M6.1 QUAKE"),
+    ("15:00", 3, 0, "CHESS GAME 10"),
+    ("23:59", 11, 59, "EDITION ENDS"),
+]
 
-# ---- footer: date check + sources ----
-fy = 936
-d.text((28, fy), "DATE CHECK — NOT TODAY:", font=F_STAMP, fill=RED)
-excl = ("Fort Hood scheduled · Haiti · Kyiv 700 MW · Hormuz crash · Houthi missile · Papua 62 · Bolton · "
-        "Iran talks · India bills · Game 9 · King's AI · UN Horn — all 5 Dec · Sarov 3 Dec · El Niño 3 Dec · "
-        "Paraguay 6 Nov · Kim 4 Dec · Nobel 4 Dec · Abby Choi 4 Dec · midterms 1–3 Dec · Akinchenko 2 Dec · "
-        "Rubio/NATO 3 Dec · Game 8 3 Dec · SpaceX 4 Dec · Spain 30 Nov · Sánchez 30 Nov · Ecuador 30 Nov · "
-        "Luvungi 1 Dec · Sudan Quad 3 Dec · St Louis 4 Dec")
-elines = fit_lines(excl, F_FOOT, W - 56, 3, "footer-excl")
-yy = fy + 13
-for ln in elines:
-    d.text((28, yy), ln, font=F_FOOT, fill=GREY)
-    yy += 12
-d.text((28, yy + 2),
-       "Sources: AP · Reuters · BBC · SCMP · WSJ · Chess.com · FIDE · PBS · FT · Variety · USGS · Japan Today · UDN · CNA — reports 5–6 Dec 2026",
-       font=F_FOOT, fill=GREY)
+BAND_TEXT = ("50 STORIES  \u00b7  11 REGIONS  \u00b7  600,000+ TROOPS  \u00b7  "
+             "26 DEAD  \u00b7  8 HOSTAGES  \u00b7  NASDAQ \u22122.37%")
 
-img.save("entry.png")
-print("saved entry.png")
-print("truncations:", TRUNC if TRUNC else "none")
-print("bytes:", os.path.getsize("entry.png"))
-print("sha256:", hashlib.sha256(open("entry.png", "rb").read()).hexdigest())
+MARKETS_TEXT = ("FRIDAY\u2019S MARKETS \u2014 NASDAQ \u22122.37%  \u00b7  S&P 500 \u22121.47%  "
+                "\u00b7  DOW \u2212396  \u00b7  NVIDIA \u22127.8%  \u00b7  VIX +17.4%  "
+                "\u00b7  BITCOIN \u221215% TO ~$43,950  \u00b7  GOLD +2.7%")
+
+DATE_CHECK = ("DATE CHECK \u2014 NOT TODAY\u2019S NEWS, EXCLUDED: Fort Hood execution "
+              "scheduled \u00b7 Haiti ground retaken \u00b7 Kyiv 700 MW \u00b7 Hormuz jet "
+              "crash \u00b7 Houthi missile downed \u00b7 Papua toll 62 \u00b7 Bolton 6 months "
+              "\u00b7 India bills + RBI 6% \u00b7 Chess Game 9 drawn \u00b7 Sarov fire 3 Dec "
+              "\u00b7 Paraguay impeachment 6 Nov \u00b7 Kim visit ended 4 Dec \u00b7 Nobel "
+              "chair 4 Dec \u00b7 US midterms settled 1\u20133 Dec \u00b7 SpaceX doubleheader "
+              "4 Dec \u00b7 Spain election 30 Nov \u00b7 S\u00e1nchez resigns 30 Nov. "
+              "Covered 5 Dec or earlier.")
+
+FOOTER = ("SOURCES: AP \u00b7 REUTERS \u00b7 BBC \u00b7 SCMP \u00b7 WSJ \u00b7 CHESS.COM \u00b7 "
+          "FIDE \u00b7 PBS \u00b7 FT \u00b7 VARIETY \u00b7 USGS \u00b7 JAPAN TODAY \u00b7 "
+          "UDN \u00b7 CNA \u2014 REPORTS 5\u20136 DEC 2026 \u00b7 50 STORIES \u00b7 11 REGIONS")
+
+
+# ---------------------------------------------------------------- drawing
+def centre(draw, y, s, font, colour=INK):
+    draw.text((W / 2, y), s, font=font, fill=colour, anchor="ma")
+
+
+def centre_at(draw, cx, y, s, font, colour=INK):
+    draw.text((cx, y), s, font=font, fill=colour, anchor="ma")
+
+
+def draw_dial(draw, cx, cy, r, hour, minute, label, when):
+    """A small clock face with hands plus a two-line caption underneath."""
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=INK, width=2,
+                 fill=(255, 255, 255))
+    import math
+    for tick in range(12):
+        a = math.radians(tick * 30 - 90)
+        x0 = cx + (r - 4) * math.cos(a)
+        y0 = cy + (r - 4) * math.sin(a)
+        x1 = cx + (r - 1) * math.cos(a)
+        y1 = cy + (r - 1) * math.sin(a)
+        draw.line([x0, y0, x1, y1], fill=INK, width=1)
+    ha = math.radians(((hour % 12) + minute / 60.0) * 30 - 90)
+    ma = math.radians(minute * 6 - 90)
+    draw.line([cx, cy, cx + (r - 9) * math.cos(ha),
+               cy + (r - 9) * math.sin(ha)], fill=INK, width=2)
+    draw.line([cx, cy, cx + (r - 4) * math.cos(ma),
+               cy + (r - 4) * math.sin(ma)], fill=INK, width=1)
+    draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=INK)
+    centre_at(draw, cx, cy + r + 4, when, face(MONO_B, 11))
+    centre_at(draw, cx, cy + r + 17, label, face(MONO, 9), FAINT)
+
+
+def draw_lead(draw, x, y, num, region, headline, body, source, status):
+    """One of the three lead ledger entries in a column of width COLW."""
+    f_tag = face(MONO_B, 10)
+    draw.text((x, y), "%s \u00b7 %s" % (num, region), font=f_tag, fill=RED)
+    draw.text((x + COLW, y), status, font=f_tag, fill=RED, anchor="ra")
+    y += 16
+    lines, f_head = fit_lines(draw, headline, face(SERIF_B, 18), COLW, 3,
+                              15, SERIF_B)
+    for ln in lines:
+        draw.text((x, y), ln, font=f_head, fill=INK)
+        y += 22
+    y += 2
+    lines, f_body = fit_lines(draw, body, face(SANS, 12), COLW, 4, 11, SANS)
+    for ln in lines:
+        draw.text((x, y), ln, font=f_body, fill=INK)
+        y += 15
+    y += 4
+    draw.text((x, y), "SOURCE: " + source, font=face(MONO, 9), fill=FAINT)
+    return y
+
+
+def draw_wire(draw, x, y, num, headline, body, source):
+    """One cell of the 3x3 wire grid; height budget 56px."""
+    lines, f_head = fit_lines(
+        draw, "%s \u00b7 %s" % (num, headline), face(SANS_B, 12), COLW, 2,
+        10, SANS_B)
+    for ln in lines:
+        draw.text((x, y), ln, font=f_head, fill=INK)
+        y += 14
+    lines, f_body = fit_lines(draw, body, face(SANS, 10), COLW, 2, 9, SANS)
+    for ln in lines:
+        draw.text((x, y), ln, font=f_body, fill=INK)
+        y += 12
+    draw.text((x, y), source, font=face(MONO, 9), fill=RED)
+    return y
+
+
+def draw_digest(draw, x, y, entries):
+    """A column of ruled digest lines; fixed 21.5px pitch, max 2 lines each."""
+    pitch = 21.5
+    for num, text, source in entries:
+        full = "%s \u2014 %s" % (text, source)
+        tag = num + "."
+        f_tag = face(MONO_B, 10)
+        tag_w = text_w(draw, tag, f_tag)
+        draw.text((x, y), tag, font=f_tag, fill=RED)
+        lines, f_txt = fit_lines(draw, full, face(SANS, 10),
+                                 COLW - tag_w - 6, 2, 9, SANS)
+        tx = x + tag_w + 6
+        ly = y
+        for i, ln in enumerate(lines):
+            draw.text((tx if i == 0 else x, ly), ln, font=f_txt, fill=INK)
+            ly += 11
+        draw.line([x, y + 19, x + COLW, y + 19], fill=RULE, width=1)
+        y += pitch
+    return y
+
+
+def render():
+    assert len(LEADS) + len(WIRES) + len(DIGEST) == 50, "need 50 stories"
+    assert len(DIGEST) == 38
+    img = Image.new("RGB", (W, H), PAPER)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, W - 11, H - 11], outline=INK, width=2)
+    draw.rectangle([14, 14, W - 15, H - 15], outline=RULE, width=1)
+
+    # ---- masthead block
+    centre(draw, 18, "SUNDAY EDITION  \u00b7  6 DECEMBER 2026  \u00b7  "
+           "COMPILED 01:30 UTC", face(MONO_B, 12))
+    centre(draw, 30, "THE SUNDAY LEDGER", face(SERIF_B, 60))
+    draw.line([MX, 96, W - MX, 96], fill=INK, width=2)
+    draw.line([MX, 100, W - MX, 100], fill=INK, width=1)
+    centre(draw, 106, "Fifty stories from around the world \u2014 one page",
+           face(SERIF, 16))
+
+    # ---- black numbers band
+    draw.rectangle([MX, 126, W - MX, 156], fill=BAND)
+    centre(draw, 134, BAND_TEXT, face(MONO_B, 14), (255, 255, 255))
+
+    # ---- world clock strip
+    draw.text((MX, 164), "WORLD CLOCK \u2014 SUNDAY 6 DECEMBER 2026",
+              font=face(MONO_B, 11), fill=INK)
+    draw.text((W - MX, 164), "ALL TIMES UTC", font=face(MONO_B, 11),
+              fill=FAINT, anchor="ra")
+    slot = CW / len(CLOCKS)
+    for i, (when, hh, mm, label) in enumerate(CLOCKS):
+        cx = MX + slot * (i + 0.5)
+        draw_dial(draw, cx, 196, 18, hh, mm, label, when)
+    draw.line([MX, 250, W - MX, 250], fill=INK, width=1)
+
+    # ---- three lead entries
+    for i, (num, region, head, body, source, status) in enumerate(LEADS):
+        x = MX + i * (COLW + GUT)
+        draw_lead(draw, x, 258, num, region, head, body, source, status)
+    draw.line([MX, 396, W - MX, 396], fill=INK, width=1)
+
+    # ---- 3x3 wire grid
+    draw.text((MX, 404), "THE WIRES \u2014 NINE MORE",
+              font=face(MONO_B, 12), fill=INK)
+    draw.text((W - MX, 404), "REPORTED 5\u20136 DEC",
+              font=face(MONO, 10), fill=FAINT, anchor="ra")
+    for row in range(3):
+        for col in range(3):
+            num, head, body, source = WIRES[row * 3 + col]
+            x = MX + col * (COLW + GUT)
+            draw_wire(draw, x, 424 + row * 60, num, head, body, source)
+    draw.line([MX, 606, W - MX, 606], fill=INK, width=1)
+
+    # ---- the ledger digest, stories 13-50
+    draw.text((MX, 614), "THE LEDGER \u2014 STORIES 13\u201350",
+              font=face(SERIF_B, 16), fill=INK)
+    draw.text((W - MX, 618), "38 MORE STORIES \u00b7 ALL SOURCED",
+              font=face(MONO, 10), fill=FAINT, anchor="ra")
+    cols = [DIGEST[0:13], DIGEST[13:26], DIGEST[26:38]]
+    for i, entries in enumerate(cols):
+        x = MX + i * (COLW + GUT)
+        draw_digest(draw, x, 638, entries)
+
+    # ---- markets strip
+    draw.rectangle([MX, 920, W - MX, 940], fill=BAND)
+    centre(draw, 925, MARKETS_TEXT, face(MONO_B, 11), (255, 255, 255))
+
+    # ---- date check + footer
+    lines, _ = fit_lines(draw, DATE_CHECK, face(MONO, 9), CW, 3, 9, MONO)
+    y = 948
+    for ln in lines:
+        draw.text((MX, y), ln, font=face(MONO, 9), fill=FAINT)
+        y += 12
+    lines, _ = fit_lines(draw, FOOTER, face(MONO, 9), CW, 2, 9, MONO)
+    for ln in lines:
+        centre(draw, y + 2, ln, face(MONO, 9), FAINT)
+        y += 12
+    return img
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "entry.png")
+    img = render()
+    img.save(out, "PNG")
+    import hashlib
+    data = open(out, "rb").read()
+    print("wrote %s  %d bytes  sha256=%s" % (
+        out, len(data), hashlib.sha256(data).hexdigest()))
+    assert len(data) <= 1048576, "over 1 MiB"
+    assert img.size == (1024, 1024)
+
+
+if __name__ == "__main__":
+    main()
